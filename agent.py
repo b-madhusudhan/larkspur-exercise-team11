@@ -17,8 +17,59 @@ from support import (MODEL, SYSTEM_PROMPT, call_local, execute_tool, mcp_client,
 MAX_TOOL_CALLS = 8  # Larkspur's own build capped the loop here; then a human takes over.
 
 TONE_ADDENDUM = ""                       # ✏️ Build 4, step 4.1, intelligence goal
-EXTRA_TOOLS: List[Dict[str, Any]] = []   # ✏️ Build 2, step 2.1: schemas for the tools you add
-LOCAL_TOOLS: Dict[str, Any] = {}         # ✏️ Build 2, step 2.1: the functions behind them
+
+
+def cause_in_plain_words(cause_code: str, language: str = "en") -> Dict[str, Any]:
+    """Customer-safe wording for why a flight was disrupted, straight from
+    disruption_policy.json (cause_labels_customer, cause_classes)."""
+    from support import mock_backend
+    policy = mock_backend.load_policy()
+    code = str(cause_code).strip().upper()
+    labels = policy["cause_labels_customer"]
+    if code not in labels:
+        return {"error": "Unknown cause_code %r. Use one of %s." % (cause_code, sorted(labels))}
+    lang = language if language in labels[code] else "en"
+    return {
+        "cause_code": code,
+        "cause_label": labels[code][lang],
+        "cause_class": policy["cause_classes"][code],
+        "language": lang,
+        "guidance": policy["customer_wording"]["cause_attribution"],
+    }
+
+
+EXTRA_TOOLS: List[Dict[str, Any]] = [      # ✏️ Build 2, step 2.1: schemas for the tools you add
+    {
+        "name": "cause_in_plain_words",
+        "description": (
+            "Turn a flight's cause_code into the approved customer-facing wording for why it "
+            "was delayed, cancelled or diverted, and say whether the cause is controllable or "
+            "uncontrollable. Call this when the customer asks why their flight was disrupted, "
+            "after get_flight_status has returned the cause_code. Never guess the code from "
+            "what the customer says. State the cause using only the returned cause_label; do "
+            "not add detail or blame anyone."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "cause_code": {
+                    "type": "string",
+                    "enum": ["WX", "ATC", "MX", "CREW", "SEC"],
+                    "description": "The cause_code exactly as returned by get_flight_status.",
+                },
+                "language": {
+                    "type": "string",
+                    "enum": ["en", "es"],
+                    "description": "Language of the customer's conversation. Defaults to en.",
+                },
+            },
+            "required": ["cause_code"],
+        },
+    },
+]
+LOCAL_TOOLS: Dict[str, Any] = {          # ✏️ Build 2, step 2.1: the functions behind them
+    "cause_in_plain_words": cause_in_plain_words,
+}
 
 
 def text_of(response) -> str:
@@ -81,7 +132,7 @@ def run_agent(pnr: str, last_name: str, message: str) -> str:            # ✏�
 def tool_list() -> List[Dict[str, Any]]:                   # ✏️ Build 2, step 2.2
     """Given. Exactly what Claude is offered on every turn; run.py --show-tools
     prints this list."""
-    return build_tools() + EXTRA_TOOLS
+    return build_tools() + EXTRA_TOOLS + mcp_client.tools()
 
 
 # ──────────────────────────────────────────────────────────────────────────────
