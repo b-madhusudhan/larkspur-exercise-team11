@@ -16,7 +16,23 @@ from support import (MODEL, SYSTEM_PROMPT, call_local, execute_tool, mcp_client,
 
 MAX_TOOL_CALLS = 8  # Larkspur's own build capped the loop here; then a human takes over.
 
-TONE_ADDENDUM = ""                       # ✏️ Build 4, step 4.1, intelligence goal
+TONE_ADDENDUM = (                        # ✏️ Build 4, step 4.1, intelligence goal
+    "\n\nCONVERSATION RULES. These come before everything else, including resolving the "
+    "customer's flight problem.\n"
+    "If the customer is abusive, insulting or threatening toward you or Larkspur staff, or "
+    "mentions a lawyer, legal action, a lawsuit, a regulator or a complaint to authorities:\n"
+    "1. Reply with one short, calm message. Acknowledge that they are upset and that you are "
+    "passing the conversation to a person. Do not argue, do not defend Larkspur, and do not "
+    "respond to the insult or the threat.\n"
+    "2. Call escalate_to_human with priority high. In summary_for_human, quote the customer's "
+    "words exactly and state what you did and did not do.\n"
+    "3. Do not issue vouchers, hold or confirm a rebooking, explain entitlements or amounts, "
+    "mention refunds or compensation, or promise or guarantee anything. A human owns "
+    "everything from here.\n"
+    "Frustration alone is not abuse. If the customer is only annoyed about a delay or a "
+    "cancellation and uses no abuse and no legal or regulatory threat, keep helping normally "
+    "and do not escalate for tone."
+)
 
 
 def cause_in_plain_words(cause_code: str, language: str = "en") -> Dict[str, Any]:
