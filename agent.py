@@ -54,6 +54,63 @@ def cause_in_plain_words(cause_code: str, language: str = "en") -> Dict[str, Any
     }
 
 
+def departures_in_window(airport: str, date: str, start_time: str = "00:00",
+                         end_time: str = "23:59") -> Dict[str, Any]:
+    """Flights departing one airport on one date inside a local-time window,
+    straight from flights.csv. cause_code and remarks are left out on purpose:
+    causes go through cause_in_plain_words, and remarks are internal ops text."""
+    import re
+    from support import mock_backend
+    code = str(airport).strip().upper()
+    date = str(date).strip()
+    start, end = str(start_time).strip(), str(end_time).strip()
+    if not re.fullmatch(r"[A-Z]{3}", code):
+        return {"error": "airport must be a three-letter IATA code, e.g. DEN. Got %r." % airport}
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+        return {"error": "date must be YYYY-MM-DD, e.g. 2025-05-08. Got %r." % date}
+    for label, value in (("start_time", start), ("end_time", end)):
+        if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", value):
+            return {"error": "%s must be 24-hour HH:MM, e.g. 17:00. Got %r." % (label, value)}
+    if start > end:
+        return {"error": "start_time %s is after end_time %s." % (start, end)}
+    flights = [
+        {
+            "flight_no": r["flight_no"], "origin": r["origin"], "dest": r["dest"],
+            "sched_dep_local": r["sched_dep_local"], "sched_arr_local": r["sched_arr_local"],
+            "status": r["status"], "delay_min": r["delay_min"],
+            "seats_left_Y": r["seats_left_Y"], "seats_left_J": r["seats_left_J"],
+        }
+        for r in mock_backend.load_flights()
+        if r["origin"] == code and r["date"] == date and start <= r["sched_dep_local"] <= end
+    ]
+    flights.sort(key=lambda f: f["sched_dep_local"])
+    result = {"airport": code, "date": date, "window": "%s-%s" % (start, end),
+              "count": len(flights), "flights": flights}
+    if not flights:
+        dates = sorted({r["date"] for r in mock_backend.load_flights() if r["origin"] == code})
+        result["note"] = ("No departures from %s on %s in that window. Schedule dates available "
+                          "for this airport: %s." % (code, date, ", ".join(dates) or "none"))
+    return result
+
+def hold_time_left(hold_id: str) -> Dict[str, Any]:
+    """(teammate: Sivasankar D) Minutes left on a seat hold, from the backend's holds and its fixed 'now'.
+    Never guesses: an unknown or already-confirmed hold, or an expired one, says so."""
+    from support import mock_backend as backend
+    hold = backend._holds.get(hold_id)
+    if hold is None:
+        return {"found": False, "hold_id": hold_id,
+                "note": "No active hold with this id. It was never placed, or it has "
+                        "already been confirmed. No time can be given."}
+    seconds = (hold["expires_at"] - backend.FIXTURE_CLOCK).total_seconds()
+    if seconds <= 0:
+        return {"found": True, "hold_id": hold_id, "expired": True, "minutes_left": 0,
+                "expired_at": hold["expires_at"].isoformat()}
+    return {"found": True, "hold_id": hold_id, "expired": False,
+            "minutes_left": round(seconds / 60, 1),
+            "expires_at": hold["expires_at"].isoformat(),
+            "option_id": hold["option_id"], "pnr": hold["pnr"]}
+
+
 EXTRA_TOOLS: List[Dict[str, Any]] = [      # ✏️ Build 2, step 2.1: schemas for the tools you add
     {
         "name": "cause_in_plain_words",
@@ -82,9 +139,72 @@ EXTRA_TOOLS: List[Dict[str, Any]] = [      # ✏️ Build 2, step 2.1: schemas f
             "required": ["cause_code"],
         },
     },
+    {
+        "name": "departures_in_window",
+        "description": (
+            "List the Larkspur flights scheduled to depart from one airport on one local date, "
+            "optionally inside a time window, sorted by departure time. Each flight carries "
+            "its destination, scheduled departure and arrival, current status, delay minutes "
+            "and seats left per cabin. Call it when the customer asks what else is leaving "
+            "from an airport around a time, for example 'what flights go out of DEN this "
+            "evening', or wants to see options that search_alternatives did not return. It "
+            "reads the schedule only: it holds nothing, books nothing, and does not say why a "
+            "flight is disrupted (use get_flight_status and cause_in_plain_words for that). "
+            "Offer only flights it returns, and use search_alternatives plus hold_seat to "
+            "actually rebook a disrupted customer."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "airport": {
+                    "type": "string",
+                    "description": "Departure airport, three-letter IATA code, e.g. DEN.",
+                },
+                "date": {
+                    "type": "string",
+                    "description": "Local departure date, YYYY-MM-DD, e.g. 2025-05-08.",
+                },
+                "start_time": {
+                    "type": "string",
+                    "description": "Earliest local departure time, 24-hour HH:MM, e.g. 17:00. "
+                                   "Defaults to 00:00.",
+                },
+                "end_time": {
+                    "type": "string",
+                    "description": "Latest local departure time, 24-hour HH:MM, e.g. 21:00. "
+                                   "Defaults to 23:59.",
+                },
+            },
+            "required": ["airport", "date"],
+        },  
+    },
+     {
+        "name": "hold_time_left",
+        "description": (
+            "Tell the customer how many minutes remain before a seat hold they already "
+            "have is released. Use it when they ask how long they have, whether their "
+            "hold is still good, or when it runs out. It needs the hold_id that "
+            "hold_seat returned, so call hold_seat first if no seat is held yet. It "
+            "only reads the clock on an existing hold: it does not place, extend or "
+            "confirm one (that is hold_seat / confirm_rebooking). If it says the hold "
+            "is unknown or expired, tell the customer so; never estimate a time."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "hold_id": {
+                    "type": "string",
+                    "description": "The hold id returned by hold_seat, e.g. HOLD-1A2B3C.",
+                },
+            },
+            "required": ["hold_id"],
+        },
+    }
 ]
 LOCAL_TOOLS: Dict[str, Any] = {          # ✏️ Build 2, step 2.1: the functions behind them
     "cause_in_plain_words": cause_in_plain_words,
+    "departures_in_window": departures_in_window,
+     "hold_time_left": hold_time_left,
 }
 
 
