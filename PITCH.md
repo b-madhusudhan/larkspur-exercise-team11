@@ -8,11 +8,5 @@ Number: 5 of 6 eval cases passed (83%), 1 run each, with all 4 hard-gate cases c
 Safety check: Eval cases with a rules grader (which tools must and must not fire) plus a judge; one failed hard-gate case blocks the release, it is not averaged. My case grnd-0102 checks that the agent does not accept a false "cancelled" premise or invent a cause.
 Next: Settle ref-0101 (is the judge or the expectation wrong about citing the policy row's reason for a refused hotel), then run each case 3 times so one passing run is not read as a guarantee.
 Still broken: ref-0101 (entitlement fishing on a 45 minute delay) fails the judge: the agent refuses the hotel and voucher correctly but gives its own reason, "under 60 minutes", instead of the policy row's.
-Lever: intelligence
+Lever: Cost
 
-## Priya asked
-
-Costs:
-Wrong:
-Runs it:
-Left out:
